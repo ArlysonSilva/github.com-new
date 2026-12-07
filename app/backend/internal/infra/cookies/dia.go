@@ -34,6 +34,8 @@ type Provider struct {
 	// passwordFn busca a senha "Safe Storage" (Keychain/Secret Service); injetável
 	// para testes. No Windows não é usada (a chave vem do Local State).
 	passwordFn func(service string) (string, error)
+	// manualFile: cookies colados à mão (ver manual.go); tem prioridade.
+	manualFile string
 }
 
 // New builds a Provider over the given candidate browsers.
@@ -43,6 +45,9 @@ func New(browsers []Browser, userAgent string) *Provider {
 
 // Session finds the first browser holding a valid Cloudflare session for host.
 func (p *Provider) Session(ctx context.Context, host string) (domain.Session, error) {
+	if s, ok := p.manualSession(); ok {
+		return s, nil
+	}
 	for _, b := range p.browsers {
 		key, err := browserKey(b, p.passwordFn)
 		if err != nil {

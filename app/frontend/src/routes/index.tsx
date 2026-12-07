@@ -11,6 +11,11 @@ export const Route = createFileRoute('/')({
 const MIN_QUERY = 2
 const DEBOUNCE_MS = 450
 
+const SOURCE_LABEL: Record<string, string> = {
+  sakura: 'Sakura',
+  laranja: 'LaranjaToons',
+}
+
 function SearchPage() {
   const { refresh: refreshSession } = useSessionContext()
   const [query, setQuery] = useState('')
@@ -18,6 +23,7 @@ function SearchPage() {
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [isSessionError, setIsSessionError] = useState(false)
+  const [warning, setWarning] = useState<string | null>(null)
   const [open, setOpen] = useState(false)
 
   // cache por termo (normalizado) - evita re-buscar o que já foi digitado
@@ -45,17 +51,42 @@ function SearchPage() {
       setLoading(true)
       setError(null)
       setIsSessionError(false)
+      setWarning(null)
       try {
-        const r = await api.search('sakura', q)
+        // busca em todos os conectores ao mesmo tempo; um link de obra vai
+        // direto para o conector daquele site
+        const sources = /laranjatoons\.com/i.test(q)
+          ? ['laranja']
+          : /sakuramangas\./i.test(q)
+            ? ['sakura']
+            : ['laranja', 'sakura']
+        const settled = await Promise.allSettled(sources.map((s) => api.search(s, q)))
         if (id !== reqId.current) return // resposta obsoleta
-        cache.current.set(key, r)
+        const r = settled.flatMap((s) => (s.status === 'fulfilled' ? s.value : []))
+        const failures = settled.flatMap((s, i) =>
+          s.status === 'rejected' ? [{ source: sources[i], err: s.reason }] : [],
+        )
+        if (failures.some((f) => f.err instanceof NoSessionError)) refreshSession()
+        if (failures.length === settled.length) {
+          // nenhum conector respondeu
+          const first = failures[0].err
+          setIsSessionError(failures.every((f) => f.err instanceof NoSessionError))
+          setError(failures.map((f) => `${SOURCE_LABEL[f.source] ?? f.source}: ${f.err instanceof Error ? f.err.message : String(f.err)}`).join(' · ') || String(first))
+          setResults([])
+          return
+        }
+        if (failures.length > 0) {
+          setWarning(
+            failures
+              .map((f) => `${SOURCE_LABEL[f.source] ?? f.source}: ${f.err instanceof NoSessionError ? 'sessão Cloudflare inválida' : f.err instanceof Error ? f.err.message : String(f.err)}`)
+              .join(' · '),
+          )
+        } else {
+          cache.current.set(key, r)
+        }
         setResults(r)
       } catch (err) {
         if (id !== reqId.current) return
-        if (err instanceof NoSessionError) {
-          setIsSessionError(true)
-          refreshSession()
-        }
         setError(err instanceof Error ? err.message : String(err))
         setResults([])
       } finally {
@@ -139,9 +170,14 @@ function SearchPage() {
                 Nenhum resultado.
               </p>
             ) : (
-              results.map((m) => (
-                <SuggestionRow key={`${m.source}-${m.slug}`} manga={m} />
-              ))
+              <>
+                {warning && (
+                  <p className="rounded-lg px-3 py-1.5 text-xs text-amber-300/80">{warning}</p>
+                )}
+                {results.map((m) => (
+                  <SuggestionRow key={`${m.source}-${m.slug}`} manga={m} />
+                ))}
+              </>
             )}
           </div>
         )}
@@ -153,6 +189,7 @@ function SearchPage() {
 
 function SuggestionRow({ manga }: { manga: SearchResult }) {
   const textParts: string[] = [
+    SOURCE_LABEL[manga.source] ?? manga.source,
     manga.status || '',
     manga.year ? String(manga.year) : '',
     manga.demographic || '',

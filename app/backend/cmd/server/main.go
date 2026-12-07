@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"meumanga/internal/adapter/registry"
+	"meumanga/internal/adapter/laranja"
 	"meumanga/internal/adapter/sakura"
 	"meumanga/internal/config"
 	"meumanga/internal/domain"
@@ -33,6 +34,10 @@ func main() {
 	// qual Chromium — Dia, Chrome, Brave, Edge… — tem o cookie do Sakura)
 	home, _ := os.UserHomeDir()
 	session := cookies.New(cookies.DefaultBrowsers(home), cfg.UserAgent)
+	// Cookies colados à mão (para quando não dá pra ler o navegador, ex.: Chrome no Windows).
+	manualCF := filepath.Join(cfg.DataDir, "cloudflare.txt")
+	session.SetManualFile(manualCF)
+	log.Printf("cookies manuais do Cloudflare: %s", manualCF)
 
 	// motor de browser headless (capítulos + download)
 	engine := browser.NewEngine(cfg.BrowserBin, cfg.Headless, session)
@@ -54,6 +59,10 @@ func main() {
 
 	reg := registry.New()
 	reg.Register(sakura.New(client, openPage))
+	// LaranjaToons: API com login; o token fica em laranjatoons.txt (renovado sozinho).
+	laranjaTokens := filepath.Join(cfg.DataDir, "laranjatoons.txt")
+	reg.Register(laranja.New(laranjaTokens, cfg.UserAgent))
+	log.Printf("login da LaranjaToons: %s", laranjaTokens)
 
 	store := storage.New(cfg.DownloadDir)
 	if err := store.SetRoot(cfg.DownloadDir); err != nil {
